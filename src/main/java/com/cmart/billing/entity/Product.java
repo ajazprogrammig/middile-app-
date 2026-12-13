@@ -237,6 +237,7 @@ public class Product {
 
   public String getProductCode() { return productCode; }
   public void setProductCode(String productCode) { this.productCode = productCode; }
+  @Transient
   private boolean active = true;
   public boolean isActive() { return active; }
   public void setActive(boolean active) { this.active = active; }

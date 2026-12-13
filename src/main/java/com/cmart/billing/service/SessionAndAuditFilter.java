@@ -1,6 +1,5 @@
-package com.cmart.billing.security;
+package com.cmart.billing.service;
 
-import com.cmart.billing.session.LoginSessionContext;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,15 +26,22 @@ public class SessionAndAuditFilter extends OncePerRequestFilter {
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
-            throws ServletException, IOException {
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain chain) throws ServletException, IOException {
 
-        ContentCachingRequestWrapper wrappedReq = new ContentCachingRequestWrapper(request);
+        ContentCachingRequestWrapper wrappedReq = (request instanceof ContentCachingRequestWrapper)
+                ? (ContentCachingRequestWrapper) request
+                : new ContentCachingRequestWrapper(request);
+
         String path = wrappedReq.getRequestURI();
 
         if (!path.startsWith("/api/") || "/api/auth/login".equals(path)) {
-            chain.doFilter(wrappedReq, response);
-            logRequest(wrappedReq, "anonymous");
+            try {
+                chain.doFilter(wrappedReq, response);
+            } finally {
+                logRequest(wrappedReq, "anonymous");
+            }
             return;
         }
 
@@ -52,41 +58,43 @@ public class SessionAndAuditFilter extends OncePerRequestFilter {
         );
 
         if (rows.isEmpty()) {
-            LoginSessionContext.clear();
             rejectUnauthorized(response, "Session inactive or logged out");
             return;
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> row = (Map<String, Object>) rows.get(0);
-        Long loginId = ((Number) row.get("login_id")).longValue();
-        Long userId = ((Number) row.get("user_id")).longValue();
-        String sessionJson = String.valueOf(row.get("session_datails"));
-
-        LoginSessionContext.setSession(
-                new LoginSessionContext.SessionInfo(loginId, userId, String.valueOf(userId), token, sessionJson)
-        );
+        Map<String, Object> r = (Map<String, Object>) rows.get(0);
+        Long userId = r.get("user_id") != null ? ((Number) r.get("user_id")).longValue() : null;
+        if (userId != null) {
+            wrappedReq.setAttribute(RequestGateService.REQ_RESOLVED_USER_ID_ATTR, userId);
+        }
 
         try {
             chain.doFilter(wrappedReq, response);
         } finally {
-            logRequest(wrappedReq, String.valueOf(userId));
-            LoginSessionContext.clear();
+            logRequest(wrappedReq, userId != null ? String.valueOf(userId) : "anonymous");
         }
     }
 
     private String extractToken(HttpServletRequest req) {
         String bearer = req.getHeader("Authorization");
         if (bearer != null && bearer.startsWith("Bearer ")) {
-            return bearer.substring(7).trim();
+            String t = bearer.substring(7).trim();
+            if (!t.isEmpty()) {
+                return t;
+            }
         }
         String custom = req.getHeader("X-Session-Token");
-        return custom != null ? custom.trim() : null;
+        if (custom != null && !custom.trim().isEmpty()) {
+            return custom.trim();
+        }
+        return null;
     }
 
     private void logRequest(ContentCachingRequestWrapper req, String createdBy) {
         byte[] buf = req.getContentAsByteArray();
-        String body = buf.length > 0 ? new String(buf, StandardCharsets.UTF_8) : "{}";
+        String body = (buf != null && buf.length > 0)
+                ? new String(buf, StandardCharsets.UTF_8)
+                : "{}";
         String endpoint = req.getMethod() + " " + req.getRequestURI();
 
         System.out.println("[API REQUEST] " + endpoint + " | by=" + createdBy + " | payload=" + body);
@@ -102,8 +110,15 @@ public class SessionAndAuditFilter extends OncePerRequestFilter {
     }
 
     private void rejectUnauthorized(HttpServletResponse res, String msg) throws IOException {
+        if (res.isCommitted()) {
+            return;
+        }
         res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        res.setContentType("application/json");
-        res.getWriter().write("{\"error\":\"" + msg + "\",\"redirectToLogin\":true}");
+        res.setContentType("application/json;charset=UTF-8");
+        res.getWriter().write("{\"error\":\"" + escapeJson(msg) + "\",\"redirectToLogin\":true}");
+    }
+
+    private String escapeJson(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }

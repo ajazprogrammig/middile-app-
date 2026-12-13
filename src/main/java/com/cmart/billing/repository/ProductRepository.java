@@ -9,15 +9,28 @@ import java.util.List;
 
 public interface ProductRepository extends JpaRepository<Product, Long> {
 
-    @Query("""
-            SELECT p FROM Product p
-            WHERE p.active = true
-              AND (:productId IS NULL OR p.productId = :productId)
-              AND (:productName IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :productName, '%')))
-            ORDER BY p.productId DESC
-            """)
-    List<Product> searchActiveProducts(
-            @Param("productId") Long productId,
-            @Param("productName") String productName
-    );
+    @Query(value = """
+            SELECT *
+            FROM product
+            LEFT JOIN scaned_qrcod  ON scaned_qrcod.q_rcode = product.qr_code
+            WHERE TRIM(batch_id) = TRIM(:batchId)
+              AND is_active = 1
+              AND (is_deleted IS NULL OR is_deleted = 0)
+              AND scaned_qrcod.q_rcode is null 
+            ORDER BY product_id ASC
+            LIMIT :limitCount
+            """, nativeQuery = true)
+    List<Product> findActiveBatchProductsLimit(@Param("batchId") String batchId,
+                                               @Param("limitCount") int limitCount);
+
+    @Query(value = """
+            SELECT COUNT(*)
+            FROM product
+            LEFT JOIN scaned_qrcod ON scaned_qrcod.q_rcode = product.qr_code 
+            WHERE TRIM(batch_id) = TRIM(:batchId)
+              AND is_active = 1
+              AND (is_deleted IS NULL OR is_deleted = 0)
+              AND scaned_qrcod.q_rcode is null 
+            """, nativeQuery = true)
+    int countActiveBatchProducts(@Param("batchId") String batchId);
 }
